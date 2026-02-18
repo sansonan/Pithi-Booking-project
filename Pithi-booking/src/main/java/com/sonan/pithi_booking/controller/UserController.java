@@ -1,72 +1,77 @@
 package com.sonan.pithi_booking.controller;
 
-import com.sonan.pithi_booking.dto.ApiResponseDTO;
-import com.sonan.pithi_booking.dto.PageDTO;
-import com.sonan.pithi_booking.dto.ProductDTO;
-import com.sonan.pithi_booking.dto.UserDTO;
-import com.sonan.pithi_booking.entity.Product;
-import com.sonan.pithi_booking.entity.User;
+import com.sonan.pithi_booking.dto.request.UserUpdateRequest;
+import com.sonan.pithi_booking.dto.response.PageResponse;
+import com.sonan.pithi_booking.dto.response.UserResponse;
 import com.sonan.pithi_booking.service.UserService;
-import com.sonan.pithi_booking.service.impl.UserServiceImpl;
-import com.sonan.pithi_booking.service.util.UserMapper;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Page;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Controller;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Map;
-
-@CrossOrigin("http://localhost:4200")
-@Controller
-@RequestMapping("/api/user") // Add this line
+@RestController
+@RequestMapping("/api/users")
+@RequiredArgsConstructor
 public class UserController {
 
-    @Autowired
-    private UserService userService;
+    private final UserService userService;
 
-    @Autowired
-    private UserMapper userMapper;
-    @Autowired
-    private UserServiceImpl userServiceImpl;
 
-    @PostMapping("/register-user")
-    public ResponseEntity<UserDTO> createUser(@RequestBody UserDTO userDto) {
-        User user = userMapper.toEntity(userDto);
-        User savedUser = userService.registerUser(user);
-        return ResponseEntity.ok(userMapper.toDto(savedUser));
-    }
+    // ===============================
+    // GET USER BY ID
+    // GET PROFILE (self or admin)
+    // ===============================
+    @PreAuthorize("hasRole('ADMIN') or #id == authentication.principal.id")
+    @GetMapping("/{id}")
+    public ResponseEntity<UserResponse> getById(@PathVariable Long id) {
 
-    @GetMapping("/findById/{id}")
-    public ResponseEntity<UserDTO> findUserById(@PathVariable Long id) {
-        User userId = userService.getById(id);// throw if not found
-        return ResponseEntity.ok(userMapper.toDto(userId));
-    }
-    @GetMapping("/filter")
-    public ResponseEntity<ApiResponseDTO<PageDTO<UserDTO>>> filter(@RequestParam Map<String, String> filters) {
-        Page<User> page = userService.getAllUsers(filters);
-        Page<UserDTO> dtoPage = page.map(userMapper::toDto);
-        PageDTO<UserDTO> pageDTO = new PageDTO<>(dtoPage);
-
-        ApiResponseDTO<PageDTO<UserDTO>> response = ApiResponseDTO.<PageDTO<UserDTO>>builder()
-                .success(true)
-                .message("Product list fetched successfully")
-                .data(pageDTO)
-                .build();
+        UserResponse response = userService.getById(id);
 
         return ResponseEntity.ok(response);
     }
 
-    @PutMapping("/update/{id}")
-    public ResponseEntity<UserDTO> updateUser(@PathVariable Long id, @RequestBody UserDTO updatedUser) {
-        User upadted = userService.upadteUser(id, userMapper.toEntity(updatedUser));
-       return ResponseEntity.ok(userMapper.toDto(upadted));
+    // ===============================
+    // UPDATE USER / UPDATE PROFILE
+    // ===============================
+    @PreAuthorize("hasRole('ADMIN') or #id == authentication.principal.id")
+    @PutMapping("/{id}")
+    public ResponseEntity<UserResponse> update(
+            @PathVariable Long id,
+            @Valid @RequestBody UserUpdateRequest request) {
+
+        UserResponse response = userService.update(id, request);
+
+        return ResponseEntity.ok(response);
     }
 
+    // ===============================
+    // DELETE USER (Soft Disable) ADMIN ONLY
+    // ===============================
+    @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/{id}")
-    public ResponseEntity<UserDTO> deleteUser(@PathVariable Long id) {
-        userService.deleteUser(id);
-       return ResponseEntity.noContent().build();
+    public ResponseEntity<Void> delete(@PathVariable Long id) {
+
+        userService.delete(id);
+
+        return ResponseEntity.noContent().build();
+    }
+
+    // ADMIN LIST USERS
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping
+    public ResponseEntity<PageResponse<UserResponse>> getUsers(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String username,
+            @RequestParam(required = false) String email,
+            @RequestParam(required = false) Boolean enabled
+    ) {
+
+        PageResponse<UserResponse> users =
+                userService.getUsers(page, size, username, email, enabled);
+
+        return ResponseEntity.ok(users);
     }
 
 }

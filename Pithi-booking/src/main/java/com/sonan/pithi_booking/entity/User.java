@@ -4,12 +4,22 @@ import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.annotations.Where;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.Set;
 
 
 @Entity
-@Table(name = "users")
+@Where(clause = "deleted = false")
+@Table(
+        name = "users",
+        indexes = {
+                @Index(name = "idx_user_email", columnList = "email"),
+                @Index(name = "idx_user_phone", columnList = "phone")
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -20,7 +30,7 @@ public class User{
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false) // this line causes the error if username is null
+    @Column(nullable = false, length = 50)
     private String username;
 
     @Column(nullable = false, unique = true, length = 100)
@@ -34,11 +44,16 @@ public class User{
 
     @Column(nullable = false, unique = false, length = 50)
     private String fullName;
+    @Column(length = 20)
     private String phone;
     private String profileImageUrl;
     private String address;
 
+    @Version
+    private Long version;
+
     @CreationTimestamp
+    @Column(updatable = false)
     private LocalDateTime createdAt;
 
     @UpdateTimestamp
@@ -56,7 +71,24 @@ public class User{
     @Column(nullable = false)
     private boolean enabled = true;
 
-    private String role;
+    @Column(nullable = false)
+    private boolean deleted = false;
+
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(
+            name = "user_roles",
+            joinColumns = @JoinColumn(name = "user_id"),
+            inverseJoinColumns = @JoinColumn(name = "role_id")
+    )
+    private Set<Role> roles = new HashSet<>();
+
+    @Column(unique = true)
+    private String verificationToken;
+
+    @Column(nullable = false)
+    private boolean emailVerified = false;
+
+    private LocalDateTime verificationTokenExpiry;
 
 
 

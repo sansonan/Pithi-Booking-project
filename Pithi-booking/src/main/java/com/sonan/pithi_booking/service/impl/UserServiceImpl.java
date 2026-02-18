@@ -1,111 +1,199 @@
 package com.sonan.pithi_booking.service.impl;
 
-import com.sonan.pithi_booking.dto.UserDTO;
+import com.sonan.pithi_booking.dto.request.UserRegisterRequest;
+import com.sonan.pithi_booking.dto.request.UserUpdateRequest;
+import com.sonan.pithi_booking.dto.response.PageResponse;
+import com.sonan.pithi_booking.dto.response.UserResponse;
+import com.sonan.pithi_booking.entity.Role;
 import com.sonan.pithi_booking.entity.User;
+import com.sonan.pithi_booking.exception.BusinessException;
 import com.sonan.pithi_booking.exception.ResourceNotFoundException;
+import com.sonan.pithi_booking.repository.RoleRepository;
 import com.sonan.pithi_booking.repository.UserRepository;
 import com.sonan.pithi_booking.service.UserService;
-import com.sonan.pithi_booking.service.util.PageUtil;
-import com.sonan.pithi_booking.service.util.spec.UserFilter;
-import com.sonan.pithi_booking.service.util.spec.UserSpec;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.sonan.pithi_booking.service.util.UserMapper;
+import com.sonan.pithi_booking.service.util.spec.UserSpecification;
+import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
-
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
+@Transactional
 public class UserServiceImpl implements UserService {
 
-    @Autowired
-    private UserRepository userRepository;
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final UserMapper userMapper;
+    private final RoleRepository roleRepository;
 
+    // ===============================
+    // REGISTER
+    // ===============================
     @Override
-    public User registerUser(User user) {
-        return userRepository.save(user);
-    }
+    public UserResponse register(UserRegisterRequest request) {
+        String token = UUID.randomUUID().toString();
 
-    @Override
-    public User getById(Long id) {
-        return userRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
-    }
+        Role userRole = roleRepository.findByName("ROLE_USER")
+                .orElseThrow(() -> new BusinessException("Default role not configured"));
 
-
-
-    @Override
-    public User upadteUser(Long id, User updatedUser) {
-        User exitedUser = userRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
-        exitedUser.setEmail(updatedUser.getEmail());
-        exitedUser.setAddress(updatedUser.getAddress());
-        exitedUser.setPhone(updatedUser.getPhone());
-        exitedUser.setProfileImageUrl(updatedUser.getProfileImageUrl());
-        return userRepository.save(exitedUser);
-    }
-
-    @Override
-    public void deleteUser(Long id) {
-        if (!userRepository.existsById(id)) {
-            throw new ResourceNotFoundException("User not found with id: " + id);
+        if (!request.getPassword().equals(request.getConfirmPassword())) {
+            throw new BusinessException("Passwords do not match");
         }
-        userRepository.deleteById(id);
 
-    }
-
-    @Override
-    public List<User> getAllUsers() {
-        return List.of();
-    }
-
-    @Override
-    public Page<User> getAllUsers(Map<String, String> params) {
-        UserFilter userFilter = new UserFilter();
-
-        // Handle pagination
-        int pageSize = PageUtil.DEFAULT_PAGE_SIZE;
-        int pageNumber = PageUtil.DEFAULT_PAGE_NUM;
-
-
-        String name = params.get("username");
-        if (name != null && !name.isEmpty()) {
-            userFilter.setUsername(name.trim());
+        if (userRepository.existsByEmail(request.getEmail())) {
+            throw new BusinessException("Email already exists");
         }
-        try {
-            if (params.containsKey(PageUtil.PAGE_SIZE)) {
-                pageSize = Integer.parseInt(params.get(PageUtil.PAGE_SIZE));
-            }
-        } catch (NumberFormatException ignored) {}
+
+        if (userRepository.existsByUsername(request.getUsername())) {
+            throw new BusinessException("Username already exists");
+        }
+
+        User user = userMapper.toEntity(request);
+
+
+        user.setPassword(passwordEncoder.encode(request.getPassword()));
+        user.setEnabled(true);
+        user.setAccountNonLocked(true);
+        user.setAccountNonExpired(true);
+        user.setCredentialsNonExpired(true);
+        user.setRoles(Set.of(userRole));
+        user.setVerificationToken(token);
+        user.setVerificationTokenExpiry(LocalDateTime.now().plusHours(24));
+        user.setEmailVerified(false);
+
 
         try {
-            if (params.containsKey(PageUtil.PAGE_NUM)) {
-                pageNumber = Integer.parseInt(params.get(PageUtil.PAGE_NUM));
-            }
-        } catch (NumberFormatException ignored) {}
-
-        Pageable pageable = PageUtil.getPageable(pageNumber, pageSize);
-        UserSpec userSpec = new UserSpec(userFilter);
-
-        return userRepository.findAll(userSpec, pageable);
-    }
-
-
-    private void createUserWithRole(UserDTO dto) {
-        if (userRepository.existsByUsername(dto.getUsername())) {
-            throw new RuntimeException("Username already exists");
+            userRepository.save(user);
+        } catch (Exception ex) {
+            throw new BusinessException("User registration failed");
         }
 
-        User user = User.builder()
-                .username(dto.getUsername())
-                .email(dto.getEmail())
-//                .password(passwordEncoder.encode(dto.getPassword()))
-                .fullName(dto.getFullName())
-                .phone(dto.getPhone())
-               // .roles(Set.of(role))
-                .enabled(true)
-                .accountNonLocked(false)
-                .build();
+        System.out.println("Verification Token: " + token);
+
+        return userMapper.toResponse(user);
+    }
+
+    // ===============================
+    // GET BY ID
+    // ===============================
+    @Override
+    @Transactional(readOnly = true)
+    public UserResponse getById(Long id) {
+
+        User user = userRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("User not found with id: " + id));
+
+        return userMapper.toResponse(user);
+    }
+
+    // ===============================
+    // UPDATE
+    // ===============================
+    @Override
+    public UserResponse update(Long id, UserUpdateRequest request) {
+
+        User user = userRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("User not found with id: " + id));
+
+        user.setFullName(request.getFullName());
+        user.setPhone(request.getPhone());
+        user.setAddress(request.getAddress());
+        user.setProfileImageUrl(request.getProfileImageUrl());
+
         userRepository.save(user);
+
+        return userMapper.toResponse(user);
     }
+
+    // ===============================
+    // DELETE (Soft Delete Recommended)
+    // ===============================
+    @Override
+    @Transactional
+    public void delete(Long id) {
+
+        User user = userRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("User not found with id: " + id));
+
+        if (user.isDeleted()) {
+            throw new BusinessException("User already deleted");
+        }
+
+        user.setDeleted(true);
+        user.setEnabled(false);
+    }
+
+
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<UserResponse> getUsers(
+            int page,
+            int size,
+            String username,
+            String email,
+            Boolean enabled) {
+
+        Pageable pageable = PageRequest.of(page, size);
+
+        Specification<User> spec = Specification
+                .where(UserSpecification.hasUsername(username))
+                .and(UserSpecification.hasEmail(email))
+                .and(UserSpecification.isEnabled(enabled));
+
+        Page<User> userPage = userRepository.findAll(spec, pageable);
+
+        List<UserResponse> content =
+                userPage.getContent()
+                        .stream()
+                        .map(userMapper::toResponse)
+                        .toList();
+
+        return PageResponse.<UserResponse>builder()
+                .content(content)
+                .page(userPage.getNumber())
+                .size(userPage.getSize())
+                .totalElements(userPage.getTotalElements())
+                .totalPages(userPage.getTotalPages())
+                .last(userPage.isLast())
+                .build();
+    }
+
+    @Transactional
+    @Override
+    public void  verifyEmail(String token) {
+        User user = userRepository.findByVerificationToken(token)
+                .orElseThrow(() ->
+                        new BusinessException("Invalid verification token"));
+
+        if (user.isEmailVerified()) {
+            throw new BusinessException("Email already verified");
+        }
+
+        if (user.getVerificationTokenExpiry().isBefore(LocalDateTime.now())) {
+            throw new BusinessException("Verification token expired");
+        }
+
+        user.setEmailVerified(true);
+        user.setVerificationToken(null);
+        user.setVerificationTokenExpiry(null);
+    }
+
+
 }
+
